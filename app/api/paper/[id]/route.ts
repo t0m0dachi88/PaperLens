@@ -21,12 +21,13 @@ export async function GET(
         arxivId: paper.arxivId,
         title: paper.title,
         extractor: paper.extractor,
+        htmlIncomplete: paper.htmlIncomplete,
         durationMs: paper.durationMs,
         totalChars: paper.totalChars,
         sourceUrl: paper.sourceUrl,
         paperUrl: paper.paperUrl,
         pdfUrl: paper.pdfUrl,
-        sections: paper.sections.slice(0, 30).map((s) => ({
+        sections: paper.sections.slice(0, 50).map((s) => ({
           index: s.index,
           level: s.level,
           heading: s.heading,

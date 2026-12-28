@@ -97,8 +97,8 @@ function createPaperLensServer(): McpServer {
     title: 'Scrape full paper outline with Blood Browser',
     description:
       'Scrape an arXiv paper into clean Markdown using Blood Browser and return its title, paperUrl, pdfUrl, '
-      + 'extractor used, and numbered list of section headings with character lengths. Call this before '
-      + 'read_paper_section so you know which exact section to fetch.',
+      + 'extractor used, htmlIncomplete flag, and numbered list of section headings. Call this first when you do '
+      + 'not yet know which section heading or index to read.',
     inputSchema: {
       arxivId: z.string().trim().min(7).max(24)
         .describe('arXiv paper identifier such as "1706.03762" or "2303.08774".'),
@@ -115,6 +115,7 @@ function createPaperLensServer(): McpServer {
         arxivId: paper.arxivId,
         title: paper.title,
         extractor: paper.extractor,
+        htmlIncomplete: paper.htmlIncomplete,
         durationMs: paper.durationMs,
         totalChars: paper.totalChars,
         paperUrl: paper.paperUrl,
@@ -138,14 +139,15 @@ function createPaperLensServer(): McpServer {
   server.registerTool('read_paper_section', {
     title: 'Read a scraped paper section',
     description:
-      'Return the full Markdown text of one section from a Blood-Browser-scraped arXiv paper, bounded to '
-      + '10,000 characters. Pass the arxivId and either a section heading keyword (such as "Model Architecture", '
-      + '"Results", "Conclusion") or a 1-based section index from get_paper_outline.',
+      'Return the full Markdown text of one section (automatically including its subsections for top-level '
+      + 'headings, bounded to 10,000 characters) from a Blood-Browser-scraped arXiv paper. Pass the arxivId and '
+      + 'either a section heading keyword (such as "Model Architecture", "Results", "Conclusion") or a 1-based '
+      + 'section index.',
     inputSchema: {
       arxivId: z.string().trim().min(7).max(24)
         .describe('arXiv paper identifier such as "1706.03762".'),
       section: z.string().trim().min(1).max(80)
-        .describe('Section heading keyword or 1-based section index from get_paper_outline.'),
+        .describe('Section heading keyword or 1-based section index.'),
     },
     annotations: READ_ONLY_WEB,
   }, async ({ arxivId, section }) => {
@@ -167,10 +169,12 @@ function createPaperLensServer(): McpServer {
         arxivId: paper.arxivId,
         title: paper.title,
         extractor: paper.extractor,
+        htmlIncomplete: paper.htmlIncomplete,
         paperUrl: paper.paperUrl,
         pdfUrl: paper.pdfUrl,
         sectionIndex: found.section.index,
         heading: found.section.heading,
+        includedSubsections: found.includedSubsections,
         truncated: found.truncated,
         content: found.content,
       }));

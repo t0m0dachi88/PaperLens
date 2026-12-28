@@ -10,17 +10,20 @@ import {
 } from '@tensorpass/aiconnect-react';
 import type { AiModuleHandle } from '@tensorpass/aiconnect-react';
 import '@tensorpass/aiconnect-react/styles.css';
+import { normalizeArxivId } from '../lib/arxiv.ts';
 import type { ArxivPaper } from '../lib/arxiv.ts';
 import { chatPolicy } from '../lib/chatPolicy.ts';
 
 interface OutlineSection {
   index: number;
+  level: number;
   heading: string;
 }
 
 interface ScrapedOutline {
   arxivId: string;
   extractor: 'blood-browser' | 'html-fallback';
+  htmlIncomplete?: boolean;
   durationMs: number;
   sections: OutlineSection[];
 }
@@ -43,6 +46,13 @@ function formatAuthors(authors: string[]): string {
   return `${authors.slice(0, 3).join(', ')} et al.`;
 }
 
+function displayCategory(paper: ArxivPaper, activeCategory: string): string | null {
+  if (activeCategory && paper.categories.includes(activeCategory)) {
+    return activeCategory;
+  }
+  return paper.categories[0] ?? null;
+}
+
 export function PaperWorkspace({
   initialPapers,
   initialQuery,
@@ -59,6 +69,7 @@ export function PaperWorkspace({
 
   const [outlines, setOutlines] = useState<Record<string, ScrapedOutline>>({});
   const [openOutlineId, setOpenOutlineId] = useState<string | null>(null);
+  const [showSubsections, setShowSubsections] = useState<Record<string, boolean>>({});
   const [scrapingId, setScrapingId] = useState<string | null>(null);
   const [scrapeError, setScrapeError] = useState<Record<string, string>>({});
 
@@ -88,12 +99,22 @@ export function PaperWorkspace({
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    void runSearch(query, category);
+    // Searching an exact arXiv ID should not look filtered by a stale category tab.
+    const nextCategory = normalizeArxivId(query) ? '' : category;
+    if (nextCategory !== category) {
+      setCategory(nextCategory);
+    }
+    void runSearch(query, nextCategory);
   }
 
   function handleTabClick(code: string) {
     setCategory(code);
-    void runSearch(query, code);
+    // If an exact arXiv ID is in the search box, clear it so switching tabs browses that category.
+    const nextQuery = normalizeArxivId(query) ? '' : query;
+    if (nextQuery !== query) {
+      setQuery(nextQuery);
+    }
+    void runSearch(nextQuery, code);
   }
 
   async function handleToggleOutline(arxivId: string) {
@@ -144,6 +165,8 @@ export function PaperWorkspace({
           <main>
             <form className="search-bar" onSubmit={handleSubmit}>
               <input
+                id="paper-search"
+                name="q"
                 type="search"
                 className="search-input"
                 value={query}
@@ -183,6 +206,14 @@ export function PaperWorkspace({
                 const isOpen = openOutlineId === paper.arxivId && Boolean(outline);
                 const isScraping = scrapingId === paper.arxivId;
                 const err = scrapeError[paper.arxivId];
+                const catLabel = displayCategory(paper, category);
+
+                const topLevel = outline ? outline.sections.filter((s) => s.level <= 2) : [];
+                const subCount = outline ? outline.sections.length - topLevel.length : 0;
+                const expanded = Boolean(showSubsections[paper.arxivId]);
+                const visibleSections = outline
+                  ? (expanded || topLevel.length === 0 ? outline.sections : topLevel)
+                  : [];
 
                 return (
                   <article key={paper.arxivId} className="paper-card">
@@ -190,10 +221,10 @@ export function PaperWorkspace({
                       <span className="mono">{paper.arxivId}</span>
                       <span>·</span>
                       <span>{paper.published.slice(0, 4)}</span>
-                      {paper.categories[0] && (
+                      {catLabel && (
                         <>
                           <span>·</span>
-                          <span className="mono">{paper.categories[0]}</span>
+                          <span className="mono">{catLabel}</span>
                         </>
                       )}
                     </div>
@@ -237,23 +268,37 @@ export function PaperWorkspace({
                     {isOpen && outline && (
                       <div className="outline-box">
                         <div className="outline-meta">
-                          {outline.sections.length} sections · scraped with {outline.extractor} ({outline.durationMs} ms) — click a section to ask AI
+                          {outline.sections.length} sections · scraped with {outline.extractor} ({outline.durationMs} ms)
+                          {outline.htmlIncomplete
+                            ? ' · HTML looks partial (drop PDF in chat for full text)'
+                            : ' — click a section to ask AI'}
                         </div>
                         <div className="section-list">
-                          {outline.sections.slice(0, 14).map((sec) => (
+                          {visibleSections.map((sec) => (
                             <button
                               key={sec.index}
                               type="button"
-                              className="section-pill"
+                              className={`section-pill ${sec.level >= 3 ? 'section-pill-sub' : ''}`}
                               onClick={() =>
                                 askAi(
-                                  `Read section "${sec.heading}" (index ${sec.index}) of arXiv:${paper.arxivId} and explain it clearly.`,
+                                  `Call read_paper_section directly for arXiv:${paper.arxivId} with section "${sec.index}" ("${sec.heading}") and explain it clearly.`,
                                 )
                               }
                             >
                               {sec.heading}
                             </button>
                           ))}
+                          {subCount > 0 && (
+                            <button
+                              type="button"
+                              className="section-toggle"
+                              onClick={() =>
+                                setShowSubsections((prev) => ({ ...prev, [paper.arxivId]: !expanded }))
+                              }
+                            >
+                              {expanded ? 'Hide subsections' : `+${subCount} subsections`}
+                            </button>
+                          )}
                         </div>
                       </div>
                     )}

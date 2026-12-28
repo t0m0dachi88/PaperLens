@@ -42,22 +42,74 @@ test('parseArxivAtom extracts title, authors, categories, and links from Atom XM
   assert.equal(papers[0].paperUrl, 'https://arxiv.org/abs/1706.03762');
 });
 
-test('parseMarkdownSections splits scraped Blood Browser Markdown into indexed sections', () => {
+test('parseMarkdownSections strips arXiv chrome, preserves empty parent headings, and bundles subsections', () => {
   const md = [
+    'arXiv is now an independent nonprofit! [Learn more](https://arxiv.org)',
+    '# Computer Science > Computation and Language',
     '# Attention Is All You Need',
     'The dominant sequence transduction models rely on recurrence and convolutions.',
-    '## 1 Introduction',
-    'Recurrent models factor computation along symbol positions of input and output sequences.',
     '## 3 Model Architecture',
-    'Most competitive neural sequence transduction models have an encoder-decoder structure.',
+    'Most competitive neural sequence transduction models have an encoder-decoder structure. Figure 1 â€£ Model.',
+    '### 3.1 Encoder and Decoder Stacks',
+    'The encoder is composed of a stack of N = 6 identical layers.',
     '## 6 Results',
+    '### 6.1 Machine Translation',
     'On WMT 2014 English-to-German translation, Transformer achieves 28.4 BLEU.',
+    'Experimental support, please [view the build logs](https://arxiv.org/logs)',
+    '## Instructions for reporting errors',
+    'Click here to report a LaTeXML bug.',
   ].join('\n');
 
   const parsed = parseMarkdownSections(md, 'arXiv:1706.03762');
   assert.equal(parsed.title, 'Attention Is All You Need');
-  assert.equal(parsed.sections.length, 4);
-  assert.equal(parsed.sections[2].heading, '3 Model Architecture');
+  // Chrome & "Instructions for reporting errors" stripped; title block relabeled Abstract; empty "6 Results" preserved.
+  assert.deepEqual(
+    parsed.sections.map((s) => s.heading),
+    ['Abstract', '3 Model Architecture', '3.1 Encoder and Decoder Stacks', '6 Results', '6.1 Machine Translation'],
+  );
+
+  // Reading parent "3 Model Architecture" repairs mojibake and bundles 3.1 subsection.
+  const arch = findPaperSection(
+    {
+      arxivId: '1706.03762',
+      title: parsed.title,
+      sourceUrl: 'https://arxiv.org/html/1706.03762',
+      paperUrl: 'https://arxiv.org/abs/1706.03762',
+      pdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
+      extractor: 'blood-browser',
+      htmlIncomplete: false,
+      scrapedAt: new Date().toISOString(),
+      durationMs: 100,
+      totalChars: md.length,
+      sections: parsed.sections,
+    },
+    'Model Architecture',
+  );
+  assert.ok(arch);
+  assert.deepEqual(arch.includedSubsections, ['3.1 Encoder and Decoder Stacks']);
+  assert.match(arch.content, /Figure 1 ‣ Model/);
+  assert.match(arch.content, /stack of N = 6 identical layers/);
+
+  // Reading empty parent "6 Results" bundles 6.1 and strips LaTeXML footer.
+  const results = findPaperSection(
+    {
+      arxivId: '1706.03762',
+      title: parsed.title,
+      sourceUrl: 'https://arxiv.org/html/1706.03762',
+      paperUrl: 'https://arxiv.org/abs/1706.03762',
+      pdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
+      extractor: 'blood-browser',
+      htmlIncomplete: false,
+      scrapedAt: new Date().toISOString(),
+      durationMs: 100,
+      totalChars: md.length,
+      sections: parsed.sections,
+    },
+    'Results',
+  );
+  assert.ok(results);
+  assert.match(results.content, /28\.4 BLEU/);
+  assert.doesNotMatch(results.content, /view the build logs/i);
 });
 
 test('scrapeArxivPaper falls back from html to abs when HTML version is unavailable and caches results', async () => {

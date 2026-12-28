@@ -270,9 +270,31 @@ a {
   cursor: pointer;
 }
 
+.section-pill-sub {
+  background: var(--surface);
+  color: var(--muted);
+  border-style: dashed;
+}
+
 .section-pill:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.section-toggle {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.section-toggle:hover {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
 .chat-sticky {

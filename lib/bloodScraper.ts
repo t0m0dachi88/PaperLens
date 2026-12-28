@@ -1,6 +1,7 @@
 // Full-paper scraper powered by Blood Browser (@context-dot-dev/blood-browser).
 // Strictly restricted to validated arXiv IDs (never accepts arbitrary URLs from models),
-// renders arXiv HTML papers into clean Markdown, parses section outlines, and caches results.
+// decodes stdout explicitly as UTF-8, strips arXiv chrome/LaTeXML footers, preserves empty
+// parent headings (like "6 Results"), and bundles child subsections when reading a parent section.
 
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -25,6 +26,7 @@ export interface ScrapedPaper {
   paperUrl: string;
   pdfUrl: string;
   extractor: 'blood-browser' | 'html-fallback';
+  htmlIncomplete: boolean;
   scrapedAt: string;
   durationMs: number;
   totalChars: number;
@@ -77,19 +79,20 @@ function resolveBloodCommand(): { file: string; prefixArgs: string[] } {
 
 export async function runBloodBrowserMarkdown(url: string, timeoutMs = 25_000): Promise<string> {
   const { file, prefixArgs } = resolveBloodCommand();
+  // Read raw buffer and decode strictly as UTF-8 to prevent Windows codepage mojibake.
   const { stdout } = await execFileAsync(
     file,
     [...prefixArgs, 'markdown', url],
     {
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
+      encoding: 'buffer',
       env: { ...process.env, BLOOD_BROWSER_NO_UPDATE_NOTIFIER: '1' },
     },
   );
-  return stdout.replace(/\r\n/g, '\n').trim();
+  return new TextDecoder('utf-8').decode(stdout).replace(/\r\n/g, '\n').trim();
 }
 
-// Lightweight fallback if a serverless runtime cannot spawn native binaries.
 function htmlToSimpleMarkdown(html: string): string {
   const cleaned = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
@@ -121,7 +124,7 @@ export async function fetchPageMarkdown(url: string): Promise<{
       return { markdown, extractor: 'blood-browser' };
     }
   } catch {
-    // Fall through to lightweight HTTP fallback so the app remains resilient on any host.
+    // Fall through to lightweight HTTP fallback so the app stays resilient on any host.
   }
   const response = await fetch(url, {
     headers: { 'User-Agent': 'PaperLens/0.1 (AI Connect + Blood Browser)' },
@@ -133,28 +136,70 @@ export async function fetchPageMarkdown(url: string): Promise<{
   return { markdown: htmlToSimpleMarkdown(await response.text()), extractor: 'html-fallback' };
 }
 
-const IGNORED_HEADINGS = /^(?:skip to|search|submit|donate|log in|access paper|submission history|bibliographic|references and citations|code, data and media|demos|recommenders|arxivlabs|about arxiv)/i;
+const IGNORED_HEADINGS = /^(?:skip to|search|submit|donate|log in|access paper|submission history|bibliographic|references and citations|code, data and media|demos|recommenders|arxivlabs|about arxiv|instructions for reporting errors|report issue|report github issue|back to arxiv)/i;
+
+// Strip arXiv HTML footer / LaTeXML boilerplate from scraped section text.
+function cleanSectionBody(raw: string): string {
+  return raw
+    .replace(/Experimental support,\s*please\s*\[?view the build logs[\s\S]*$/i, '')
+    .replace(/Generated\s+on\s+.*by\s+\[?L\s*A\s*T\s*E\s*xml[\s\S]*$/i, '')
+    .replace(/Generated\s+by\s+\[?L\s*A\s*T\s*E\s*xml[\s\S]*$/i, '')
+    // Repair occasional UTF-8-as-Latin1 mojibake from upstream arXiv HTML attributes (e.g. â€£ -> ‣).
+    .replaceAll('â€£', '‣')
+    .replaceAll('â€”', '—')
+    .replaceAll('â€“', '–')
+    .replaceAll('â€™', '’')
+    .replaceAll('â€œ', '“')
+    .replaceAll('â€\u009d', '”')
+    .trim();
+}
+
+function detectIncompleteHtml(markdown: string): boolean {
+  const tail = markdown.slice(-2500).toLowerCase();
+  return (
+    tail.includes('conversion failed')
+    || tail.includes('fatal error')
+    || tail.includes('document may be incomplete')
+    || tail.includes('failed to convert')
+  );
+}
+
+interface RawBlock {
+  level: number;
+  heading: string;
+  content: string;
+  isTitleBlock: boolean;
+}
 
 export function parseMarkdownSections(markdown: string, fallbackTitle: string): {
   title: string;
   sections: PaperSection[];
+  htmlIncomplete: boolean;
 } {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const sections: PaperSection[] = [];
+  const normalized = markdown.replace(/\r\n/g, '\n');
+  const htmlIncomplete = detectIncompleteHtml(normalized);
+  const lines = normalized.split('\n');
+
   let title = fallbackTitle;
-  let currentHeading = 'Overview';
+  const blocks: RawBlock[] = [];
+  let sawPaperHeading = false;
+  let currentHeading = '';
   let currentLevel = 1;
+  let currentIsTitle = false;
   let buffer: string[] = [];
 
   const flush = () => {
-    const content = buffer.join('\n').trim();
-    if (content.length >= 25 && !IGNORED_HEADINGS.test(currentHeading)) {
-      sections.push({
-        index: sections.length + 1,
+    if (!sawPaperHeading || !currentHeading) {
+      buffer = [];
+      return;
+    }
+    const content = cleanSectionBody(buffer.join('\n'));
+    if (!IGNORED_HEADINGS.test(currentHeading)) {
+      blocks.push({
         level: currentLevel,
-        heading: currentHeading,
-        charCount: content.length,
+        heading: currentIsTitle ? 'Abstract' : currentHeading,
         content,
+        isTitleBlock: currentIsTitle,
       });
     }
     buffer = [];
@@ -168,32 +213,68 @@ export function parseMarkdownSections(markdown: string, fallbackTitle: string): 
       if (!headingText) {
         continue;
       }
-      if (level === 1 && !IGNORED_HEADINGS.test(headingText) && !headingText.includes('>')) {
-        if (title === fallbackTitle) {
-          title = headingText;
-        }
+      // Skip arXiv subject breadcrumbs like "# Computer Science > Computation and Language".
+      if (level === 1 && headingText.includes('>')) {
+        continue;
+      }
+      if (IGNORED_HEADINGS.test(headingText)) {
+        flush();
+        currentHeading = '';
+        continue;
+      }
+      if (!sawPaperHeading && level === 1) {
+        sawPaperHeading = true;
+        title = headingText;
+        currentHeading = headingText;
+        currentLevel = 2;
+        currentIsTitle = true;
+        buffer = [];
+        continue;
+      }
+      if (!sawPaperHeading) {
+        // Ignore pre-title arXiv chrome/banners before the paper starts.
+        continue;
       }
       flush();
       currentHeading = headingText;
       currentLevel = level;
-    } else {
+      currentIsTitle = false;
+    } else if (sawPaperHeading) {
       buffer.push(line);
     }
   }
   flush();
 
-  if (sections.length === 0 && markdown.trim().length > 0) {
-    const content = markdown.trim();
+  // Keep sections that either have meaningful content OR are level-2 parents followed by level-3 children
+  // (e.g., "## 6 Results" directly above "### 6.1 Machine Translation").
+  const sections: PaperSection[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    const hasChild = block.level <= 2 && blocks[i + 1]?.level > block.level && !blocks[i + 1].isTitleBlock;
+    if (block.content.length < 25 && !hasChild) {
+      continue;
+    }
+    sections.push({
+      index: sections.length + 1,
+      level: block.level,
+      heading: block.heading,
+      charCount: block.content.length,
+      content: block.content,
+    });
+  }
+
+  if (sections.length === 0 && normalized.trim().length > 0) {
+    const content = cleanSectionBody(normalized);
     sections.push({
       index: 1,
-      level: 1,
-      heading: title,
+      level: 2,
+      heading: 'Overview',
       charCount: content.length,
       content,
     });
   }
 
-  return { title, sections };
+  return { title, sections, htmlIncomplete };
 }
 
 function looksLikeMissingHtmlPaper(markdown: string): boolean {
@@ -238,7 +319,7 @@ export async function scrapeArxivPaper(
     result = await fetcher(absUrl);
   }
 
-  const { title, sections } = parseMarkdownSections(result.markdown, `arXiv:${arxivId}`);
+  const { title, sections, htmlIncomplete } = parseMarkdownSections(result.markdown, `arXiv:${arxivId}`);
   const paper: ScrapedPaper = {
     arxivId,
     title,
@@ -246,6 +327,7 @@ export async function scrapeArxivPaper(
     paperUrl: absUrl,
     pdfUrl: `https://arxiv.org/pdf/${arxivId}.pdf`,
     extractor: result.extractor,
+    htmlIncomplete,
     scrapedAt: new Date().toISOString(),
     durationMs: Date.now() - started,
     totalChars: result.markdown.length,
@@ -266,6 +348,7 @@ export async function scrapeArxivPaper(
 export function findPaperSection(paper: ScrapedPaper, query: string): {
   section: PaperSection;
   content: string;
+  includedSubsections: string[];
   truncated: boolean;
 } | null {
   const q = query.trim().toLowerCase();
@@ -273,32 +356,50 @@ export function findPaperSection(paper: ScrapedPaper, query: string): {
     return null;
   }
 
-  // Allow numeric section index ("3") or case-insensitive substring match ("Model Architecture").
   const numeric = /^\d+$/.test(q) ? Number(q) : null;
-  let match = numeric !== null
-    ? paper.sections.find((s) => s.index === numeric)
-    : paper.sections.find((s) => s.heading.toLowerCase() === q);
+  let matchIndex = numeric !== null
+    ? paper.sections.findIndex((s) => s.index === numeric)
+    : paper.sections.findIndex((s) => s.heading.toLowerCase() === q);
 
-  if (!match) {
-    match = paper.sections.find((s) => s.heading.toLowerCase().includes(q));
+  if (matchIndex < 0) {
+    matchIndex = paper.sections.findIndex((s) => s.heading.toLowerCase().includes(q));
   }
-  if (!match) {
+  if (matchIndex < 0) {
     const tokens = q.split(/\s+/).filter((t) => t.length >= 3);
     if (tokens.length > 0) {
-      match = paper.sections.find((s) => {
+      matchIndex = paper.sections.findIndex((s) => {
         const lower = s.heading.toLowerCase();
         return tokens.every((token) => lower.includes(token));
       });
     }
   }
-  if (!match) {
+  if (matchIndex < 0) {
     return null;
   }
 
-  const truncated = match.content.length > MAX_SECTION_CHARS;
-  const content = truncated
-    ? `${match.content.slice(0, MAX_SECTION_CHARS).trimEnd()}\n\n[Truncated at ${MAX_SECTION_CHARS} chars]`
-    : match.content;
+  const section = paper.sections[matchIndex];
+  const parts: string[] = [];
+  if (section.content) {
+    parts.push(section.content);
+  }
 
-  return { section: match, content, truncated };
+  // If this is a parent section (e.g. "3 Model Architecture" or "6 Results"), bundle its direct
+  // child subsections (e.g. 3.1-3.5 or 6.1-6.3) so the model gets the full section in one call.
+  const includedSubsections: string[] = [];
+  for (let i = matchIndex + 1; i < paper.sections.length; i += 1) {
+    const next = paper.sections[i];
+    if (next.level <= section.level) {
+      break;
+    }
+    includedSubsections.push(next.heading);
+    parts.push(`### ${next.heading}\n\n${next.content}`);
+  }
+
+  const combined = parts.join('\n\n').trim();
+  const truncated = combined.length > MAX_SECTION_CHARS;
+  const content = truncated
+    ? `${combined.slice(0, MAX_SECTION_CHARS).trimEnd()}\n\n[Truncated at ${MAX_SECTION_CHARS} chars]`
+    : combined;
+
+  return { section, content, includedSubsections, truncated };
 }
