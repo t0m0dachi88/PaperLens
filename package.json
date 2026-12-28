@@ -1,0 +1,31 @@
+{
+  "name": "paperlens-aiconnect",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "PaperLens — Research paper search & full-text reader powered by TensorPass AI Connect, Blood Browser, and a stateless Streamable HTTP MCP server.",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"app/**/*.test.ts\" \"lib/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@context-dot-dev/blood-browser": "^0.1.12",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@tensorpass/aiconnect": "^0.1.27",
+    "@tensorpass/aiconnect-react": "^0.1.27",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "~6.0.3"
+  }
+}

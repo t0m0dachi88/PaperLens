@@ -1,0 +1,37 @@
+[
+  {
+    "tool": "list_research_categories",
+    "args": {},
+    "expect": "results"
+  },
+  {
+    "tool": "search_papers",
+    "args": { "query": "attention is all you need", "category": "cs.CL", "limit": 3 },
+    "expect": "results"
+  },
+  {
+    "tool": "search_papers",
+    "args": { "query": "zzzznonexistentpaperquery9918273645", "limit": 3 },
+    "expect": "empty"
+  },
+  {
+    "tool": "get_paper_outline",
+    "args": { "arxivId": "1706.03762" },
+    "expect": "results"
+  },
+  {
+    "tool": "get_paper_outline",
+    "args": { "arxivId": "not-an-arxiv-id" },
+    "expect": "error"
+  },
+  {
+    "tool": "read_paper_section",
+    "args": { "arxivId": "1706.03762", "section": "Model Architecture" },
+    "expect": "results"
+  },
+  {
+    "tool": "read_paper_section",
+    "args": { "arxivId": "1706.03762", "section": "Nonexistent Section XYZ" },
+    "expect": "error"
+  }
+]
