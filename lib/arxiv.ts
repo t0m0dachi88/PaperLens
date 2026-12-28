@@ -130,6 +130,11 @@ export interface SearchPapersOptions {
   fetchImpl?: typeof fetch;
 }
 
+const STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'in', 'is', 'it', 'of', 'on', 'or', 'that', 'the',
+  'this', 'to', 'with', 'you', 'your', 'all',
+]);
+
 export async function searchArxivPapers(options: SearchPapersOptions): Promise<ArxivPaper[]> {
   const limit = Math.min(Math.max(options.limit ?? 6, 1), 10);
   const sortBy = options.sort ?? 'relevance';
@@ -137,32 +142,26 @@ export async function searchArxivPapers(options: SearchPapersOptions): Promise<A
   const terms: string[] = [];
 
   if (queryText) {
-    // Quote multi-word phrases softly via all: tokens so arXiv handles general searches cleanly.
-    const cleanTerms = queryText
-      .replace(/[^\p{L}\p{N}\s.-]/gu, ' ')
+    const rawTokens = queryText
+      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
       .split(/\s+/)
-      .filter((token) => token.length > 0)
-      .slice(0, 8);
-    if (cleanTerms.length > 0) {
-      terms.push(`(${cleanTerms.map((token) => `all:${token}`).join(' AND ')})`);
+      .filter((token) => token.length > 0);
+    const meaningful = rawTokens.filter((token) => !STOP_WORDS.has(token.toLowerCase()));
+    const tokens = (meaningful.length > 0 ? meaningful : rawTokens).slice(0, 6);
+    for (const token of tokens) {
+      terms.push(`all:${encodeURIComponent(token)}`);
     }
   }
   if (options.category) {
-    terms.push(`cat:${options.category}`);
+    terms.push(`cat:${encodeURIComponent(options.category)}`);
   }
   if (terms.length === 0) {
     terms.push('cat:cs.AI');
   }
 
-  const params = new URLSearchParams({
-    search_query: terms.join(' AND '),
-    start: '0',
-    max_results: String(limit),
-    sortBy,
-    sortOrder: 'descending',
-  });
-
-  const url = `https://export.arxiv.org/api/query?${params.toString()}`;
+  // arXiv's Atom query parser expects literal `+AND+` without parentheses.
+  const searchQuery = terms.join('+AND+');
+  const url = `https://export.arxiv.org/api/query?search_query=${searchQuery}&start=0&max_results=${limit}&sortBy=${encodeURIComponent(sortBy)}&sortOrder=descending`;
   const runFetch = options.fetchImpl ?? fetch;
   const response = await runFetch(url, {
     headers: { 'User-Agent': 'PaperLens/0.1 (AI Connect + Blood Browser)' },

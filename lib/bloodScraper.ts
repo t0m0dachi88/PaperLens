@@ -3,13 +3,12 @@
 // renders arXiv HTML papers into clean Markdown, parses section outlines, and caches results.
 
 import { execFile } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { normalizeArxivId } from './arxiv.ts';
 
 const execFileAsync = promisify(execFile);
-const require = createRequire(import.meta.url);
 
 export interface PaperSection {
   index: number;
@@ -61,16 +60,26 @@ export function clearScrapeCache(): void {
   getCache().clear();
 }
 
-function resolveBloodLauncher(): string {
-  const pkgPath = require.resolve('@context-dot-dev/blood-browser/package.json');
-  return path.join(path.dirname(pkgPath), 'launcher.cjs');
+function resolveBloodCommand(): { file: string; prefixArgs: string[] } {
+  const root = process.cwd();
+  const binName = process.platform === 'win32' ? 'blood-browser.exe' : 'blood-browser';
+  const platformPkg = `blood-browser-${process.platform}-${process.arch}`;
+  const directBin = path.join(root, 'node_modules', '@context-dot-dev', platformPkg, 'bin', binName);
+  if (existsSync(directBin)) {
+    return { file: directBin, prefixArgs: [] };
+  }
+  const launcher = path.join(root, 'node_modules', '@context-dot-dev', 'blood-browser', 'launcher.cjs');
+  if (existsSync(launcher)) {
+    return { file: process.execPath, prefixArgs: [launcher] };
+  }
+  throw new Error('Blood Browser binary not found in node_modules');
 }
 
 export async function runBloodBrowserMarkdown(url: string, timeoutMs = 25_000): Promise<string> {
-  const launcher = resolveBloodLauncher();
+  const { file, prefixArgs } = resolveBloodCommand();
   const { stdout } = await execFileAsync(
-    process.execPath,
-    [launcher, 'markdown', url],
+    file,
+    [...prefixArgs, 'markdown', url],
     {
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
