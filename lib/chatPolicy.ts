@@ -16,9 +16,8 @@ export const chatPolicy = {
     'PAPERLENS_INTERNAL_SECRET',
   ],
   sampleQuestions: [
-    'Explain the Attention architecture in arXiv:1706.03762 by reading its Model Architecture section',
-    'Search recent cs.AI papers on Model Context Protocol and summarize the top 3',
-    'Read the Results section of 1706.03762 and summarize the BLEU scores',
-    'Search cs.DC papers on horizontal autoscaling or distributed load balancing',
+    'Summarize the architecture of arXiv:1706.03762',
+    'Find recent cs.AI papers on Model Context Protocol',
+    'Compare key results from 1706.03762',
   ],
 } satisfies GuardPolicy & { instructions: string; sampleQuestions: string[] };
