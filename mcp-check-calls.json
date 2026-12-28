@@ -15,6 +15,16 @@
     "expect": "empty"
   },
   {
+    "tool": "retrieve_paper_chunks",
+    "args": { "arxivId": "1706.03762", "query": "Table 2 WMT 2014 BLEU scores", "topK": 3 },
+    "expect": "results"
+  },
+  {
+    "tool": "retrieve_paper_chunks",
+    "args": { "arxivId": "not-an-arxiv-id", "query": "attention" },
+    "expect": "error"
+  },
+  {
     "tool": "get_paper_outline",
     "args": { "arxivId": "1706.03762" },
     "expect": "results"

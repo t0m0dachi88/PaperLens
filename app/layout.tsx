@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { AiProviderShell } from '../components/AiProviderShell.tsx';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'PaperLens — Research Paper Explorer (TensorPass AI Connect + Blood Browser)',
+  title: 'PaperLens — AI Research Paper Assistant',
   description:
-    'Search live arXiv papers, scrape full paper sections to Markdown with Blood Browser, drop PDFs, and analyze them with your own AI account via TensorPass AI Connect.',
+    'Discover arXiv research papers, read PDFs side-by-side with structured AI explanations, and ask grounded RAG questions with section and page citations.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -14,7 +15,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <head>
         <link rel="mcp" href="/mcp/server-card" />
       </head>
-      <body>{children}</body>
+      <body className="min-h-screen bg-stone-50 text-zinc-900">
+        <AiProviderShell>{children}</AiProviderShell>
+      </body>
     </html>
   );
 }

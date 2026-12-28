@@ -35,12 +35,13 @@ test('initialize answers with paperlens serverInfo and stateless transport', asy
   assert.equal(result.serverInfo.name, 'paperlens');
 });
 
-test('tools/list exposes 4 read-only research tools', async () => {
+test('tools/list exposes 5 read-only research and RAG tools', async () => {
   const { tools } = await rpc('tools/list');
   const names = tools.map((t: { name: string }) => t.name);
   assert.deepEqual(names, [
     'list_research_categories',
     'search_papers',
+    'retrieve_paper_chunks',
     'get_paper_outline',
     'read_paper_section',
   ]);
@@ -79,7 +80,7 @@ test('McpToolSource lists and invokes tools end-to-end through /api/mcp', async 
     announce: false,
   });
   const listed = await source.listTools();
-  assert.equal(listed.length, 4);
+  assert.equal(listed.length, 5);
   const raw = await source.callTool('list_research_categories', {});
   assert.equal(typeof raw, 'string');
   assert.match(raw as string, /cs\.AI/);

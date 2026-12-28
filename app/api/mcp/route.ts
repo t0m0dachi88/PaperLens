@@ -1,9 +1,9 @@
 // PaperLens stateless Streamable HTTP MCP server at /api/mcp.
-// - Live arXiv search + full-paper Markdown scraping via Blood Browser (@context-dot-dev/blood-browser)
+// - Live arXiv discovery (existing scraper)
+// - PDF semantic chunking + vector/hybrid RAG retrieval with section & page citations
+// - Full-paper Markdown section reading via Blood Browser (existing scraper)
 // - Stateless WebStandardStreamableHTTPServerTransport (SSE enabled, 16 KB body cap, 405 on GET/DELETE)
-// - Bounded per-IP rate limiting (60 req/min on x-real-ip)
-// - Server-side output guard via checkToolResult(text, chatPolicy)
-// - Never accepts arbitrary URLs from models (only validated arXiv IDs)
+// - Bounded per-IP rate limiting (60 req/min on x-real-ip) and server-side checkToolResult() guard
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
@@ -20,6 +20,7 @@ import {
 } from '../../../lib/arxiv.ts';
 import { findPaperSection, scrapeArxivPaper } from '../../../lib/bloodScraper.ts';
 import { chatPolicy } from '../../../lib/chatPolicy.ts';
+import { processArxivPaper, retrieveRelevantChunks } from '../../../lib/pdfRag.ts';
 import { createRateLimit, tooManyRequests, visitorAddress } from '../../../lib/rateLimit.mjs';
 
 const MAX_BODY_BYTES = 16_384;
@@ -48,7 +49,7 @@ function parseNumberInput(value: unknown): unknown {
 }
 
 function createPaperLensServer(): McpServer {
-  const server = new McpServer({ name: 'paperlens', version: '0.1.0' });
+  const server = new McpServer({ name: 'paperlens', version: '0.2.0' });
 
   server.registerTool('list_research_categories', {
     title: 'List supported research categories',
@@ -88,6 +89,48 @@ function createPaperLensServer(): McpServer {
     } catch (error) {
       return text(
         `Could not search arXiv right now: ${error instanceof Error ? error.message : 'network error'}.`,
+        true,
+      );
+    }
+  });
+
+  server.registerTool('retrieve_paper_chunks', {
+    title: 'Retrieve relevant PDF chunks with citations (RAG)',
+    description:
+      'Perform semantic and hybrid vector retrieval over a processed arXiv paper PDF and return the top relevant '
+      + 'chunks with exact section names and page numbers (pageStart, pageEnd). Always call this before answering '
+      + 'paper-specific questions about equations, tables, methodology, results, or limitations.',
+    inputSchema: {
+      arxivId: z.string().trim().min(7).max(24)
+        .describe('arXiv paper identifier such as "1706.03762".'),
+      query: z.string().trim().min(2).max(240)
+        .describe('Focused question or concept to retrieve from the paper (e.g. "Table 2 BLEU scores", "scaled dot-product attention equation").'),
+      topK: z.preprocess(parseNumberInput, z.number().int().min(1).max(8).optional())
+        .describe('Number of most relevant chunks to retrieve (1-8, default 5).'),
+    },
+    annotations: READ_ONLY_WEB,
+  }, async ({ arxivId, query, topK }) => {
+    const normalized = normalizeArxivId(arxivId);
+    if (!normalized) {
+      return text(`Invalid arXiv ID "${arxivId}". Provide an ID like "1706.03762".`, true);
+    }
+    try {
+      const paper = await processArxivPaper(normalized);
+      const chunks = await retrieveRelevantChunks(paper, query, topK ?? 5);
+      return checked(JSON.stringify({
+        arxivId: paper.arxivId,
+        title: paper.title,
+        pageCount: paper.pageCount,
+        totalChunks: paper.chunks.length,
+        source: paper.source,
+        embeddingProvider: paper.embeddingProvider,
+        paperUrl: paper.paperUrl,
+        pdfUrl: paper.pdfUrl,
+        chunks,
+      }));
+    } catch (error) {
+      return text(
+        `Could not retrieve chunks for arXiv:${normalized}: ${error instanceof Error ? error.message : 'processing failed'}.`,
         true,
       );
     }

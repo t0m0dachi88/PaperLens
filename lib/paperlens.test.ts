@@ -7,6 +7,14 @@ import {
   parseMarkdownSections,
   scrapeArxivPaper,
 } from './bloodScraper.ts';
+import { createLocalEmbeddingProvider, hybridRankChunks } from './embeddings.ts';
+import {
+  buildRepresentativeContext,
+  chunkSectionSpans,
+  cleanExtractedText,
+  splitPagesIntoSections,
+} from './pdfRag.ts';
+import type { ProcessedPaper } from './pdfRag.ts';
 
 test('normalizeArxivId accepts plain IDs, prefixed IDs, and arXiv URLs while rejecting non-arXiv strings', () => {
   assert.equal(normalizeArxivId('1706.03762'), '1706.03762');
@@ -62,13 +70,11 @@ test('parseMarkdownSections strips arXiv chrome, preserves empty parent headings
 
   const parsed = parseMarkdownSections(md, 'arXiv:1706.03762');
   assert.equal(parsed.title, 'Attention Is All You Need');
-  // Chrome & "Instructions for reporting errors" stripped; title block relabeled Abstract; empty "6 Results" preserved.
   assert.deepEqual(
     parsed.sections.map((s) => s.heading),
     ['Abstract', '3 Model Architecture', '3.1 Encoder and Decoder Stacks', '6 Results', '6.1 Machine Translation'],
   );
 
-  // Reading parent "3 Model Architecture" repairs mojibake and bundles 3.1 subsection.
   const arch = findPaperSection(
     {
       arxivId: '1706.03762',
@@ -90,7 +96,6 @@ test('parseMarkdownSections strips arXiv chrome, preserves empty parent headings
   assert.match(arch.content, /Figure 1 ‣ Model/);
   assert.match(arch.content, /stack of N = 6 identical layers/);
 
-  // Reading empty parent "6 Results" bundles 6.1 and strips LaTeXML footer.
   const results = findPaperSection(
     {
       arxivId: '1706.03762',
@@ -135,7 +140,62 @@ test('scrapeArxivPaper falls back from html to abs when HTML version is unavaila
   assert.ok(match);
   assert.match(match.content, /zero-Chromium/);
 
-  // Second call hits cache without invoking fetcher again.
   await scrapeArxivPaper('9999.99999', fakeFetcher);
   assert.equal(seenUrls.length, 2);
+});
+
+test('PDF RAG pipeline preserves page numbers, chunks sections, embeds, and ranks relevant chunks first', async () => {
+  const pages = [
+    {
+      pageNumber: 1,
+      text: 'Abstract\nWe introduce a new transformer archi-\ntecture based solely on self-attention mechanisms for sequence transduction.',
+    },
+    {
+      pageNumber: 4,
+      text: '3.2 Scaled Dot-Product Attention\nWe compute the dot products of the query with all keys, divide each by sqrt(d_k), and apply a softmax function to obtain the weights on the values.',
+    },
+    {
+      pageNumber: 8,
+      text: '6.1 Machine Translation\nTable 2 summarizes our results on WMT 2014 English-to-German translation where Transformer (big) achieves 28.4 BLEU and English-to-French reaches 41.8 BLEU.',
+    },
+  ];
+
+  assert.match(cleanExtractedText('archi-\ntecture'), /architecture/);
+
+  const spans = splitPagesIntoSections(pages);
+  assert.equal(spans.length, 3);
+  assert.equal(spans[1].pageStart, 4);
+  assert.equal(spans[2].pageStart, 8);
+
+  const rawChunks = chunkSectionSpans(spans);
+  const embedder = createLocalEmbeddingProvider();
+  const vectors = await embedder.embed(rawChunks.map((c) => `${c.section}\n${c.text}`));
+  const chunks = rawChunks.map((c, i) => ({ ...c, embedding: vectors[i] }));
+
+  const [queryVec] = await embedder.embed(['What does Table 2 demonstrate about WMT 2014 BLEU scores?']);
+  const top = hybridRankChunks(chunks, 'What does Table 2 demonstrate about WMT 2014 BLEU scores?', queryVec, 2);
+  assert.equal(top[0].chunk.section, '6.1 Machine Translation');
+  assert.equal(top[0].chunk.pageStart, 8);
+
+  const paper: ProcessedPaper = {
+    arxivId: '1706.03762',
+    processingVersion: 'pdf-rag-v1',
+    contentHash: 'abc123',
+    title: 'Attention Is All You Need',
+    authors: ['Ashish Vaswani'],
+    published: '2017-06-12',
+    categories: ['cs.CL'],
+    abstract: 'Abstract',
+    paperUrl: 'https://arxiv.org/abs/1706.03762',
+    pdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
+    source: 'pdf',
+    embeddingProvider: embedder.name,
+    pageCount: 15,
+    sectionNames: spans.map((s) => s.section),
+    chunks,
+    processedAt: new Date().toISOString(),
+    durationMs: 12,
+  };
+  const ctx = buildRepresentativeContext(paper, 5_000);
+  assert.match(ctx, /\[Section: 6\.1 Machine Translation \| Page 8\]/);
 });

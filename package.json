@@ -15,11 +15,17 @@
   "dependencies": {
     "@context-dot-dev/blood-browser": "^0.1.12",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@tensorpass/aiconnect": "^0.1.27",
     "@tensorpass/aiconnect-react": "^0.1.27",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.96.0",
     "next": "^16.5.3",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
