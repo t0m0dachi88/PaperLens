@@ -30,6 +30,7 @@ import {
   buildWorkspaceChatSystemPrompt,
 } from '../lib/prompts.ts';
 import { StructuredMarkdown, slugifyHeading } from './StructuredMarkdown.tsx';
+import { WalletStatusControl } from './WalletStatusControl.tsx';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
 
@@ -386,7 +387,7 @@ export function PaperWorkspaceClient({
                 {paper.pageCount} pages · {paper.chunkCount} chunks
               </Badge>
             ) : null}
-            <ConnectButton />
+            <WalletStatusControl />
           </div>
         </div>
       </header>
